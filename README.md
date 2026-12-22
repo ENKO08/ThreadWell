@@ -10,6 +10,7 @@ Threadwell takes a poem, story, prose piece, drama or article through six stages
 - `host.js`: connects the app to suggestions, file saving and speech
 - `api/ask.js`: the server function that asks Claude for suggestions
 - `logo.png`: the logo
+- `manifest.webmanifest`, `sw.js` and the icons: make Threadwell installable and usable offline
 
 ## Put it on Vercel
 

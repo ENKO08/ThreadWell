@@ -52,6 +52,15 @@ if (!window.claude) {
 
   const downloads = {
     async save({ filename, data }) {
+      // On phones, open the share sheet so a video can go straight to Photos, TikTok or WhatsApp.
+      if (matchMedia('(pointer: coarse)').matches && navigator.canShare) {
+        const type = /\.mp4$/.test(filename) ? 'video/mp4' : /\.webm$/.test(filename) ? 'video/webm' : 'text/plain';
+        const file = new File([data], filename, { type });
+        if (navigator.canShare({ files: [file] })) {
+          try { await navigator.share({ files: [file] }); return { status: 'saved' }; }
+          catch (e) { if (e.name === 'AbortError') fail('declined'); }
+        }
+      }
       const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: 'text/plain;charset=utf-8' }));
       const a = Object.assign(document.createElement('a'), { href: url, download: filename });
       document.body.append(a); a.click(); a.remove();
@@ -87,4 +96,34 @@ if (!window.claude) {
       return null; // no accounts yet: pieces are saved in the writer's browser
     },
   };
+}
+
+/* Installable app: works offline and offers to go on the home screen. */
+{
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const KEY = 'threadwell.installDismissed';
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem(KEY) === '1'; } catch {}
+  if (installed) navigator.storage?.persist?.().catch(() => {});
+
+  function offer(prompt) {
+    if (document.getElementById('install')) return;
+    const d = document.createElement('div');
+    d.id = 'install'; d.setAttribute('role', 'region'); d.setAttribute('aria-label', 'Install Threadwell');
+    d.style.cssText = 'display:flex;gap:12px;align-items:center;padding:8px max(16px,4vw);background:var(--bg);color:var(--ink);border-bottom:1.5px solid var(--line)';
+    d.innerHTML = `<img src="/icon-192.png" alt="" width="46" height="46" style="border-radius:10px;padding:0">
+      <div style="flex:1"><b>Get the Threadwell app</b><br><small>${prompt ? 'Keep it on your home screen.' : 'Tap Share, then Add to Home Screen.'}</small></div>
+      ${prompt ? '<button class="go">Install</button>' : ''}<button class="ic" aria-label="Close">×</button>`;
+    const close = () => { d.remove(); };
+    d.querySelector('.ic').onclick = () => { try { localStorage.setItem(KEY, '1'); } catch {} close(); };
+    if (prompt) d.querySelector('.go').onclick = async () => { await prompt.prompt(); await prompt.userChoice.catch(() => {}); close(); };
+    addEventListener('appinstalled', close);
+    document.querySelector('header').after(d);
+  }
+  if (!installed && !dismissed) {
+    addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer(e); });
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    if (ios) addEventListener('DOMContentLoaded', () => offer(null));
+  }
 }
