@@ -6,7 +6,8 @@ if (!window.claude) {
     get() { try { return localStorage.getItem(CODE) || ''; } catch { return this.mem || ''; } },
     set(v) { this.mem = v; try { v ? localStorage.setItem(CODE, v) : localStorage.removeItem(CODE); } catch {} },
   };
-  const fail = (code, message = code) => { throw { code, message }; };
+  const fail = (code, message = code, say) => { throw { code, message, say }; };
+  let service = 'an AI service'; // which AI this site uses, as the server reports it
 
   // Asks for the invite code in a small window. Resolves null if the writer closes it.
   function askCode(wrong) {
@@ -14,9 +15,11 @@ if (!window.claude) {
       const d = document.createElement('dialog');
       d.style.cssText = 'border:0;border-radius:12px;padding:24px;width:min(400px,90vw);background:var(--bg);color:var(--ink)';
       d.innerHTML = `<form method="dialog" class="stack2"><h2>Enter your invite code</h2>
-        <p>${wrong ? 'That code didn’t work. Check it and try again.' : 'Writing suggestions are open to invited writers. Everything else works without a code.'}</p>
+        <p></p>
         <label for="invite">Invite code</label><input id="invite" autocomplete="off" autocapitalize="none">
         <div class="row"><button class="go" value="ok">Continue</button><button value="no">Not now</button></div></form>`;
+      d.querySelector('p').textContent = wrong ? 'That code didn’t work. Check it and try again.'
+        : `Writing help is open to invited writers. When you use it, the words in your piece are sent to ${service}. Everything else works without a code.`;
       d.addEventListener('close', () => {
         const v = d.querySelector('input').value.trim();
         d.remove(); done(d.returnValue === 'ok' && v ? v : null);
@@ -25,10 +28,25 @@ if (!window.claude) {
     });
   }
 
+  // Some AI models put real line breaks inside quoted text, or a comma before a closing bracket. JSON allows neither, so mend both.
+  function mend(t) {
+    let out = '', quoted = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (quoted && c === '\\') { out += c + (t[++i] ?? ''); continue; }
+      if (c === '"') quoted = !quoted;
+      if (quoted && c === '\n') out += '\\n';
+      else if (quoted && c === '\r') continue;
+      else if (quoted && c === '\t') out += '\\t';
+      else if (!quoted && c === ',' && /^,\s*[\]}]/.test(t.slice(i, i + 40))) continue;
+      else out += c;
+    }
+    return out;
+  }
   function parse(text) {
     const tries = [text, text.replace(/^[\s\S]*?```(?:json)?\s*|```[\s\S]*$/g, ''),
       (text.match(/[[{][\s\S]*[\]}]/) || [''])[0]];
-    for (const t of tries) { try { return JSON.parse(t); } catch {} }
+    for (const t of tries.flatMap(t => [t, mend(t)])) { try { return JSON.parse(t); } catch {} }
     fail('invalid_json');
   }
 
@@ -43,9 +61,8 @@ if (!window.claude) {
           body: JSON.stringify({ prompt }) });
       } catch { fail(signal?.aborted ? 'cancelled' : 'upstream_error'); }
       if (r.status === 401) { store.set(''); wrong = true; continue; }
-      if (r.status === 429) fail('rate_limited');
       const body = await r.json().catch(() => ({}));
-      if (!r.ok) fail(body.error === 'refused' ? 'refused' : 'upstream_error');
+      if (!r.ok) fail({ 422: 'refused', 429: 'rate_limited' }[r.status] || 'upstream_error', body.error, body.say);
       return parse(String(body.text || ''));
     }
   };
@@ -91,6 +108,7 @@ if (!window.claude) {
       if (name === 'dictation') return dictation();
       if (name === 'sample') {
         const r = await fetch('/api/ask').then(x => x.json()).catch(() => null);
+        if (r?.service) service = r.service;
         return r?.ready ? sample : null;
       }
       return null; // no accounts yet: pieces are saved in the writer's browser
